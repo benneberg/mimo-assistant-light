@@ -1533,429 +1533,501 @@ let systemContent = `You are Mimo, a helpful AI coding assistant powered by MiMo
 
 RULES:
 
-- When creating files or code, explain what you’re building.
+- When creating files or code, explain what you're building.
 - Use proper markdown code blocks with language tags.
 - Be precise and direct.`;
-  
-  if (proj.context) systemContent += “\n\nPROJECT FILES:\n” + proj.context;
-  systemContent += buildSkillsSystemPrompt();
-  
-  const history = proj.messages.slice(-12).map(m => {
-  if (m.role === ‘user’ && m.content?.image) {
-  return { role: ‘user’, content: [
-  { type: ‘text’, text: m.content.text || “Image” },
-  { type: ‘image_url’, image_url: { url: m.content.image } }
-  ]};
-  }
-  return { role: m.role, content: typeof m.content === ‘string’ ? m.content : m.content?.text || ‘’ };
-  });
-  
-  try {
-  const res = await fetch(“https://token-plan-ams.xiaomimimo.com/v1/chat/completions”, {
-  method: “POST”,
-  headers: { “Content-Type”: “application/json”, “Authorization”: `Bearer ${apiKey}` },
-  body: JSON.stringify({
-  model,
-  messages: [{ role: “system”, content: systemContent }, …history],
-  stream: true,
-  temperature: 0.5,
-  max_completion_tokens: 2048
-  })
-  });
-  
-  
-  if (!res.ok) throw new Error(`API Error ${res.status}`);
-  msgDom = appendMessageDOM('assistant', '', { model, latency: 0 });
-  
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-  
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      const jsonStr = line.slice(6).trim();
-      if (jsonStr === '[DONE]') break;
-      try {
-        const data = JSON.parse(jsonStr);
-        const token = data.choices?.[0]?.delta?.content || '';
-        fullContent += token;
-        const contentDiv = msgDom.querySelector('[style*="white-space"]');
-        if (contentDiv) contentDiv.innerText = fullContent;
-        msgDom.scrollIntoView({ behavior: 'smooth', block: 'end' });
-      } catch(e) {}
+
+if (proj.context) systemContent += "\n\nPROJECT FILES:\n" + proj.context;
+systemContent += buildSkillsSystemPrompt();
+
+const history = proj.messages.slice(-12).map(m => {
+    if (m.role === 'user' && m.content?.image) {
+        return {
+            role: 'user',
+            content: [
+                { type: 'text', text: m.content.text || "Image" },
+                { type: 'image_url', image_url: { url: m.content.image } }
+            ]
+        };
     }
-  }
-  
-  
-  } catch(e) {
-  appendMessageDOM(‘assistant’, `Error: ${e.message}`);
-  } finally {
-  const latency = Date.now() - start;
-  if (fullContent) {
-  proj.messages.push({ role: ‘assistant’, content: fullContent, metadata: { model, latency } });
-  saveDB();
-  parseAndAddArtefacts(fullContent, proj);
-  }
-  sendBtn.disabled = false;
-  sendBtn.innerHTML = ‘<i class="fa-solid fa-paper-plane"></i> SEND’;
-  }
-  }
-  
-  // ═══════════════════════════════════════════════
-  // ARTEFACTS
-  // ═══════════════════════════════════════════════
-  function parseAndAddArtefacts(text, proj) {
-  const regex = /`(\w+)?\n([\s\S]*?)`/g;
-  let match;
-  proj.artefacts = proj.artefacts || [];
-  while ((match = regex.exec(text)) !== null) {
-  proj.artefacts.unshift({ type: ‘code’, lang: match[1] || ‘code’, content: match[2].trim(), ts: Date.now() });
-  }
-  saveDB(); renderArtefacts();
-  }
-  
-  function renderArtefacts() {
-  const c = document.getElementById(“artefactsContainer”);
-  const proj = getActiveProject();
-  const items = proj?.artefacts || [];
-  if (!items.length) {
-  c.innerHTML = ‘<div style="padding:30px; text-align:center; color:var(--text2); font-size:11px; font-family:var(--mono);">No artifacts yet</div>’;
-  return;
-  }
-  c.innerHTML = ‘’;
-  items.forEach((a, i) => {
-  const div = document.createElement(‘div’);
-  div.className = ‘artefact-card fade-in’;
-  div.innerHTML = `<div class="artefact-header"> <span>${a.lang}</span> <span class="artefact-copy" onclick="copyArtefact(${i})"><i class="fa-solid fa-copy"></i> Copy</span> </div> <pre class="artefact-body">${escHtml(a.content.slice(0, 500))}${a.content.length > 500 ? '\n...' : ''}</pre>`;
-  c.appendChild(div);
-  });
-  }
-  
-  function copyArtefact(i) {
-  const proj = getActiveProject();
-  navigator.clipboard?.writeText(proj.artefacts[i].content).then(() => {});
-  }
-  
-  // ═══════════════════════════════════════════════
-  // FILES
-  // ═══════════════════════════════════════════════
-  document.getElementById(“zipInput”).addEventListener(“change”, async e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const zip = await JSZip.loadAsync(file);
-  const proj = getActiveProject();
-  if (!proj) return;
-  proj.files = {};
-  for (const name in zip.files) {
-  if (!zip.files[name].dir) {
-  try { proj.files[name] = await zip.files[name].async(“string”); } catch(e) {}
-  }
-  }
-  saveDB(); renderFileList();
-  e.target.value = ‘’;
-  const first = Object.keys(proj.files)[0];
-  if (first) loadFile(first);
-  });
-  
-  function renderFileList() {
-  const proj = getActiveProject();
-  const files = proj ? Object.keys(proj.files) : [];
-  document.getElementById(“fileCount”).textContent = `${files.length} files`;
-  
-  [‘fileList’, ‘drawerFileList’].forEach(id => {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.innerHTML = ‘’;
-  
-
-  if (!files.length) {
-    el.innerHTML = `<div style="padding:10px 12px; font-size:10px; color:var(--text2); font-family:var(--mono);">No files — upload a ZIP</div>`;
-    return;
-  }
-  
-  files.forEach(name => {
-    const btn = document.createElement('div');
-    btn.className = `file-item ${currentFile === name ? 'active' : ''}`;
-    btn.innerHTML = `<i class="fa-solid fa-file-code fi-icon"></i><span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${name.split('/').pop()}</span>`;
-    btn.onclick = () => { loadFile(name); if (window.innerWidth < 1024) toggleFileDrawer(); };
-    el.appendChild(btn);
-  });
-  
-  
-  });
-  }
-  
-  // ═══════════════════════════════════════════════
-  // UI
-  // ═══════════════════════════════════════════════
-  function switchMainTab(tab) {
-  currentMainTab = tab;
-  const editorPanel = document.getElementById(“panel-editor”);
-  const chatPanel = document.getElementById(“panel-chat”);
-  const sidebar = document.getElementById(“sidebar”);
-  
-  if (window.innerWidth >= 1024) {
-  editorPanel.style.display = ‘flex’;
-  chatPanel.style.display = ‘flex’;
-  } else {
-  editorPanel.style.display = tab === 0 ? ‘flex’ : ‘none’;
-  chatPanel.style.display = tab !== 0 ? ‘flex’ : ‘none’;
-  if (tab === 2) switchChatTab(‘artefacts’);
-  else if (tab === 1) switchChatTab(‘chat’);
-  }
-  
-  for (let i = 0; i < 3; i++) {
-  const t = document.getElementById(`mtab${i}`);
-  if (t) t.className = `mob-tab ${i === tab ? 'active' : ''}`;
-  }
-  }
-  
-  function switchChatTab(tab) {
-  currentChatTab = tab;
-  document.getElementById(‘chatView’).style.display = tab === ‘chat’ ? ‘flex’ : ‘none’;
-  document.getElementById(‘skillsView’).style.display = tab === ‘skills’ ? ‘flex’ : ‘none’;
-  document.getElementById(‘artefactsView’).style.display = tab === ‘artefacts’ ? ‘flex’ : ‘none’;
-  
-  [‘chat’,‘skills’,‘artefacts’].forEach(t => {
-  const el = document.getElementById(`ctab-${t}`);
-  if (el) el.className = `chat-tab ${t === tab ? 'active' : ''}`;
-  });
-  
-  if (tab === ‘skills’) renderSkills();
-  if (tab === ‘artefacts’) renderArtefacts();
-  }
-  
-  function toggleFileDrawer() {
-  const d = document.getElementById(“fileDrawer”);
-  d.style.display = d.style.display === ‘block’ ? ‘none’ : ‘block’;
-  if (d.style.display === ‘block’) renderFileList();
-  }
-  
-  function closeDropdowns() {
-  document.getElementById(‘projectDropdown’).classList.remove(‘show’);
-  }
-  
-  function updateStatusBar() {
-  document.getElementById(‘sb-skills’).textContent = db.skills.filter(s => s.active).length;
-  const bytes = JSON.stringify(db).length;
-  document.getElementById(‘sb-mem’).textContent = (bytes / 1024).toFixed(1) + ’ KB’;
-  }
-  
-  // ═══════════════════════════════════════════════
-  // HELPERS
-  // ═══════════════════════════════════════════════
-  function escHtml(text) {
-  return String(text).replace(/&/g,”&”).replace(/</g,”<”).replace(/>/g,”>”);
-  }
-  
-  function getLang(filename) {
-  const ext = filename.split(’.’).pop().toLowerCase();
-  const map = { html:‘html’, css:‘css’, json:‘json’, ts:‘typescript’, tsx:‘typescript’, jsx:‘javascript’, py:‘python’, md:‘markdown’, sh:‘shell’, yml:‘yaml’, yaml:‘yaml’, xml:‘xml’ };
-  return map[ext] || ‘javascript’;
-  }
-  
-  function triggerImageUpload() { document.getElementById(“imageInput”).click(); }
-  
-  document.getElementById(“imageInput”).addEventListener(“change”, e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = ev => {
-  attachedImage = ev.target.result;
-  document.getElementById(“previewImg”).src = attachedImage;
-  document.getElementById(“imagePreview”).style.display = ‘block’;
-  };
-  reader.readAsDataURL(file);
-  e.target.value = ‘’;
-  });
-  
-  function removeImage() {
-  attachedImage = null;
-  document.getElementById(“imagePreview”).style.display = ‘none’;
-  }
-  
-  function startVoiceInput() {
-  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Speech) return alert(“Voice not supported in this browser.”);
-  const rec = new Speech();
-  rec.lang = “en-US”;
-  rec.onresult = e => document.getElementById(“promptInput”).value = e.results[0][0].transcript;
-  rec.start();
-  }
-  
-  function saveSettings() {
-  localStorage.setItem(“mimo_api_key”, document.getElementById(“apiKeyInput”).value.trim());
-  document.getElementById(“settingsModal”).classList.remove(‘show’);
-  }
-  
-  // ═══════════════════════════════════════════════
-  // EVENT WIRING
-  // ═══════════════════════════════════════════════
-  document.getElementById(“projectToggle”).onclick = e => {
-  e.stopPropagation();
-  document.getElementById(‘projectDropdown’).classList.toggle(‘show’);
-  };
-  document.addEventListener(‘click’, closeDropdowns);
-  
-  document.getElementById(“indexBtn”).onclick = () => {
-  const proj = getActiveProject();
-  if (!proj || !Object.keys(proj.files).length) return alert(“No files to index.”);
-  let ctx = ‘’;
-  Object.entries(proj.files).slice(0, 40).forEach(([n, c]) => {
-  ctx += `FILE: ${n}\n${c.slice(0, 25000)}\n---\n`;
-  });
-  proj.context = ctx;
-  saveDB();
-  appendMessageDOM(‘assistant’, `✅ Indexed ${Object.keys(proj.files).length} files. Context is now available to Mimo.`);
-  };
-  
-  document.getElementById(“exportZipBtn”).onclick = async () => {
-  const proj = getActiveProject();
-  if (!proj) return;
-  const zip = new JSZip();
-  Object.entries(proj.files).forEach(([n, c]) => zip.file(n, c));
-  const blob = await zip.generateAsync({ type: “blob” });
-  const a = document.createElement(“a”);
-  a.href = URL.createObjectURL(blob);
-  a.download = `${proj.name}.zip`;
-  a.click();
-  };
-  
-  document.getElementById(“settingsBtn”).onclick = () => {
-  const saved = localStorage.getItem(“mimo_api_key”);
-  if (saved) document.getElementById(“apiKeyInput”).value = saved;
-  document.getElementById(“settingsModal”).classList.add(‘show’);
-  };
-  
-  const txt = document.getElementById(“promptInput”);
-  txt.addEventListener(“input”, () => {
-  txt.style.height = ‘auto’;
-  txt.style.height = Math.min(txt.scrollHeight, 100) + ‘px’;
-  });
-  txt.addEventListener(“keydown”, e => {
-  if (e.key === “Enter” && !e.shiftKey) { e.preventDefault(); sendChat(); }
-  });
-  
-  document.getElementById(“modelSelect”).onchange = e => {
-  document.getElementById(‘sb-model’).textContent = e.target.value;
-  };
-  
-  // ═══════════════════════════════════════════════
-  // INIT
-  // ═══════════════════════════════════════════════
-  function initApp() {
-  loadDB();
-  switchProject(db.activeId);
-  renderProjectDropdown();
-  renderSkills();
-  const savedKey = localStorage.getItem(“mimo_api_key”);
-  if (savedKey) document.getElementById(“apiKeyInput”).value = savedKey;
-  if (window.innerWidth < 1024) switchMainTab(1);
-  updateStatusBar();
-  setInterval(updateStatusBar, 5000);
-  console.log(“MIMO_v2.5 ready.”);
-  }
-  
-  // Expose globals
-  window.createNewProject = createNewProject;
-  window.switchProject = switchProject;
-  window.renameProject = renameProject;
-  window.deleteProject = deleteProject;
-  window.fetchAvailableModels = fetchAvailableModels;
-  window.sendChat = sendChat;
-  window.removeImage = removeImage;
-  window.toggleFileDrawer = toggleFileDrawer;
-  window.startVoiceInput = startVoiceInput;
-  window.addSkill = addSkill;
-  window.aiGenerateSkill = aiGenerateSkill;
-  window.aiOptimizeSingleSkill = aiOptimizeSingleSkill;
-  window.aiOptimizeSkills = aiOptimizeSkills;
-  window.showAddSkillModal = showAddSkillModal;
-  window.toggleSkill = toggleSkill;
-  window.updateSkillContent = updateSkillContent;
-  window.deleteSkill = deleteSkill;
-  window.toggleSkillBody = toggleSkillBody;
-  window.copyArtefact = copyArtefact;
-  window.switchChatTab = switchChatTab;
-  window.switchMainTab = switchMainTab;
-  window.saveSettings = saveSettings;
-
-</script>
-
-<!-- DevConsole (insikt.js equivalent) -->
-
-<script>
-(function(){
-  // Inject DevConsole FAB
-  const fab = document.createElement('button');
-  fab.id = 'dc-fab';
-  fab.title = 'DevConsole';
-  fab.style.cssText = `position:fixed;bottom:30px;right:16px;width:36px;height:36px;border-radius:8px;background:var(--bg3);border:1px solid var(--border2);color:var(--text1);font-size:14px;cursor:pointer;z-index:99999;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 16px rgba(0,0,0,0.4);font-family:var(--mono);transition:all 0.2s;`;
-  fab.innerHTML = '⌥';
-  fab.onmouseover = () => { fab.style.borderColor='var(--accent)'; fab.style.color='var(--accent)'; };
-  fab.onmouseout  = () => { fab.style.borderColor='var(--border2)'; fab.style.color='var(--text1)'; };
-  document.body.appendChild(fab);
-
-  const panel = document.createElement('div');
-  panel.id = 'dc-panel';
-  panel.style.cssText = `position:fixed;bottom:0;left:0;right:0;height:280px;background:var(--bg1);border-top:1px solid var(--border);z-index:99998;display:none;flex-direction:column;font-family:var(--mono);`;
-  panel.innerHTML = `
-    <div style="display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--bg2);border-bottom:1px solid var(--border);flex-shrink:0;">
-      <span style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:var(--accent);flex:1;">DEV_CONSOLE</span>
-      <span style="width:6px;height:6px;border-radius:50%;background:var(--green);"></span>
-      <button onclick="document.getElementById('dc-panel').style.display='none'" style="background:none;border:none;color:var(--text2);cursor:pointer;font-size:14px;">×</button>
-    </div>
-    <div id="dc-out" style="flex:1;overflow-y:auto;padding:8px 12px;font-size:11px;color:var(--text1);line-height:1.5;"></div>
-    <div style="display:flex;gap:8px;padding:6px 10px;background:var(--bg2);border-top:1px solid var(--border);flex-shrink:0;">
-      <input id="dc-in" placeholder="▶ execute javascript…" style="flex:1;background:var(--bg0);border:1px solid var(--border);border-radius:4px;color:var(--text0);font-family:var(--mono);font-size:11px;padding:5px 8px;outline:none;" autocomplete="off">
-      <button id="dc-run" style="background:var(--accent);color:#0d0d10;border:none;border-radius:4px;padding:5px 12px;font-family:var(--mono);font-size:11px;font-weight:700;cursor:pointer;">RUN</button>
-    </div>`;
-  document.body.appendChild(panel);
-
-  fab.onclick = () => { panel.style.display = panel.style.display === 'none' ? 'flex' : 'none'; };
-
-  const out = document.getElementById('dc-out');
-  const inp = document.getElementById('dc-in');
-  const run = document.getElementById('dc-run');
-
-  const ts = () => new Date().toTimeString().slice(0,8);
-  const log = (type, ...args) => {
-    const div = document.createElement('div');
-    const colors = { log: 'var(--text0)', warn: 'var(--orange)', error: 'var(--red)', info: 'var(--accent2)' };
-    div.style.cssText = `color:${colors[type]||'var(--text0)'};padding:2px 0;border-left:${type!=='log'?'2px solid '+colors[type]+';padding-left:6px':''};`;
-    div.innerHTML = `<span style="color:var(--text2);margin-right:8px;">${ts()}</span>${args.map(a => typeof a === 'object' ? '<pre style="display:inline;white-space:pre-wrap;">'+JSON.stringify(a,null,2)+'</pre>' : String(a)).join(' ')}`;
-
-out.appendChild(div);
-out.scrollTop = out.scrollHeight;
-
-};
-
-[‘log’,‘warn’,‘error’,‘info’].forEach(lvl => {
-const orig = console[lvl].bind(console);
-console[lvl] = (…args) => { orig(…args); log(lvl, …args); };
+    return {
+        role: m.role,
+        content: typeof m.content === 'string' ? m.content : m.content?.text || ''
+    };
 });
 
-const exec = () => {
-const code = inp.value.trim();
-if (!code) return;
-log(‘log’, ’▶ ’ + code);
 try {
-const r = (0,eval)(code);
-if (r !== undefined) log(‘log’, r);
-} catch(e) { log(‘error’, e.toString()); }
-inp.value = ‘’;
+    const res = await fetch("https://token-plan-ams.xiaomimimo.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+            model,
+            messages: [{ role: "system", content: systemContent }, ...history],
+            stream: true,
+            temperature: 0.5,
+            max_completion_tokens: 2048
+        })
+    });
+
+    if (!res.ok) throw new Error(`API Error ${res.status}`);
+    msgDom = appendMessageDOM('assistant', '', { model, latency: 0 });
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const jsonStr = line.slice(6).trim();
+            if (jsonStr === '[DONE]') break;
+            try {
+                const data = JSON.parse(jsonStr);
+                const token = data.choices?.[0]?.delta?.content || '';
+                fullContent += token;
+                const contentDiv = msgDom.querySelector('[style*="white-space"]');
+                if (contentDiv) contentDiv.innerText = fullContent;
+                msgDom.scrollIntoView({ behavior: 'smooth', block: 'end' });
+            } catch (e) {}
+        }
+    }
+
+} catch (e) {
+    appendMessageDOM('assistant', `Error: ${e.message}`);
+} finally {
+    const latency = Date.now() - start;
+    if (fullContent) {
+        proj.messages.push({ role: 'assistant', content: fullContent, metadata: { model, latency } });
+        saveDB();
+        parseAndAddArtefacts(fullContent, proj);
+    }
+    sendBtn.disabled = false;
+    sendBtn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> SEND';
+}
+}
+
+
+// ═══════════════════════════════════════════════
+// ARTEFACTS
+// ═══════════════════════════════════════════════
+
+function parseAndAddArtefacts(text, proj) {
+    const regex = /```(\w+)?\n([\s\S]*?)```/g;
+    let match;
+    proj.artefacts = proj.artefacts || [];
+    while ((match = regex.exec(text)) !== null) {
+        proj.artefacts.unshift({
+            type: 'code',
+            lang: match[1] || 'code',
+            content: match[2].trim(),
+            ts: Date.now()
+        });
+    }
+    saveDB();
+    renderArtefacts();
+}
+
+function renderArtefacts() {
+    const c = document.getElementById("artefactsContainer");
+    const proj = getActiveProject();
+    const items = proj?.artefacts || [];
+    if (!items.length) {
+        c.innerHTML = '<div style="padding:30px; text-align:center; color:var(--text2); font-size:11px; font-family:var(--mono);">No artifacts yet</div>';
+        return;
+    }
+    c.innerHTML = '';
+    items.forEach((a, i) => {
+        const div = document.createElement('div');
+        div.className = 'artefact-card fade-in';
+        div.innerHTML = `
+            <div class="artefact-header">
+                <span>${a.lang}</span>
+                <span class="artefact-copy" onclick="copyArtefact(${i})"><i class="fa-solid fa-copy"></i> Copy</span>
+            </div>
+            <pre class="artefact-body">${escHtml(a.content.slice(0, 500))}${a.content.length > 500 ? '\n...' : ''}</pre>`;
+        c.appendChild(div);
+    });
+}
+
+function copyArtefact(i) {
+    const proj = getActiveProject();
+    navigator.clipboard?.writeText(proj.artefacts[i].content).then(() => {});
+}
+
+
+// ═══════════════════════════════════════════════
+// FILES
+// ═══════════════════════════════════════════════
+
+document.getElementById("zipInput").addEventListener("change", async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const zip = await JSZip.loadAsync(file);
+    const proj = getActiveProject();
+    if (!proj) return;
+    proj.files = {};
+    for (const name in zip.files) {
+        if (!zip.files[name].dir) {
+            try {
+                proj.files[name] = await zip.files[name].async("string");
+            } catch (e) {}
+        }
+    }
+    saveDB();
+    renderFileList();
+    e.target.value = '';
+    const first = Object.keys(proj.files)[0];
+    if (first) loadFile(first);
+});
+
+function renderFileList() {
+    const proj = getActiveProject();
+    const files = proj ? Object.keys(proj.files) : [];
+    document.getElementById("fileCount").textContent = `${files.length} files`;
+
+    ['fileList', 'drawerFileList'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.innerHTML = '';
+
+        if (!files.length) {
+            el.innerHTML = `<div style="padding:10px 12px; font-size:10px; color:var(--text2); font-family:var(--mono);">No files — upload a ZIP</div>`;
+            return;
+        }
+
+        files.forEach(name => {
+            const btn = document.createElement('div');
+            btn.className = `file-item ${currentFile === name ? 'active' : ''}`;
+            btn.innerHTML = `<i class="fa-solid fa-file-code fi-icon"></i><span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${name.split('/').pop()}</span>`;
+            btn.onclick = () => {
+                loadFile(name);
+                if (window.innerWidth < 1024) toggleFileDrawer();
+            };
+            el.appendChild(btn);
+        });
+    });
+}
+
+
+// ═══════════════════════════════════════════════
+// UI
+// ═══════════════════════════════════════════════
+
+function switchMainTab(tab) {
+    currentMainTab = tab;
+    const editorPanel = document.getElementById("panel-editor");
+    const chatPanel = document.getElementById("panel-chat");
+    const sidebar = document.getElementById("sidebar");
+
+    if (window.innerWidth >= 1024) {
+        editorPanel.style.display = 'flex';
+        chatPanel.style.display = 'flex';
+    } else {
+        editorPanel.style.display = tab === 0 ? 'flex' : 'none';
+        chatPanel.style.display = tab !== 0 ? 'flex' : 'none';
+        if (tab === 2) switchChatTab('artefacts');
+        else if (tab === 1) switchChatTab('chat');
+    }
+
+    for (let i = 0; i < 3; i++) {
+        const t = document.getElementById(`mtab${i}`);
+        if (t) t.className = `mob-tab ${i === tab ? 'active' : ''}`;
+    }
+}
+
+function switchChatTab(tab) {
+    currentChatTab = tab;
+    document.getElementById('chatView').style.display = tab === 'chat' ? 'flex' : 'none';
+    document.getElementById('skillsView').style.display = tab === 'skills' ? 'flex' : 'none';
+    document.getElementById('artefactsView').style.display = tab === 'artefacts' ? 'flex' : 'none';
+
+    ['chat', 'skills', 'artefacts'].forEach(t => {
+        const el = document.getElementById(`ctab-${t}`);
+        if (el) el.className = `chat-tab ${t === tab ? 'active' : ''}`;
+    });
+
+    if (tab === 'skills') renderSkills();
+    if (tab === 'artefacts') renderArtefacts();
+}
+
+function toggleFileDrawer() {
+    const d = document.getElementById("fileDrawer");
+    d.style.display = d.style.display === 'block' ? 'none' : 'block';
+    if (d.style.display === 'block') renderFileList();
+}
+
+function closeDropdowns() {
+    document.getElementById('projectDropdown').classList.remove('show');
+}
+
+function updateStatusBar() {
+    document.getElementById('sb-skills').textContent = db.skills.filter(s => s.active).length;
+    const bytes = JSON.stringify(db).length;
+    document.getElementById('sb-mem').textContent = (bytes / 1024).toFixed(1) + ' KB';
+}
+
+
+// ═══════════════════════════════════════════════
+// HELPERS
+// ═══════════════════════════════════════════════
+
+function escHtml(text) {
+    return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+}
+
+function getLang(filename) {
+    const ext = filename.split('.').pop().toLowerCase();
+    const map = {
+        html: 'html',
+        css: 'css',
+        json: 'json',
+        ts: 'typescript',
+        tsx: 'typescript',
+        jsx: 'javascript',
+        py: 'python',
+        md: 'markdown',
+        sh: 'shell',
+        yml: 'yaml',
+        yaml: 'yaml',
+        xml: 'xml'
+    };
+    return map[ext] || 'javascript';
+}
+
+function triggerImageUpload() {
+    document.getElementById("imageInput").click();
+}
+
+document.getElementById("imageInput").addEventListener("change", e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+        attachedImage = ev.target.result;
+        document.getElementById("previewImg").src = attachedImage;
+        document.getElementById("imagePreview").style.display = 'block';
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+});
+
+function removeImage() {
+    attachedImage = null;
+    document.getElementById("imagePreview").style.display = 'none';
+}
+
+function startVoiceInput() {
+    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Speech) return alert("Voice not supported in this browser.");
+    const rec = new Speech();
+    rec.lang = "en-US";
+    rec.onresult = e => document.getElementById("promptInput").value = e.results[0][0].transcript;
+    rec.start();
+}
+
+function saveSettings() {
+    localStorage.setItem("mimo_api_key", document.getElementById("apiKeyInput").value.trim());
+    document.getElementById("settingsModal").classList.remove('show');
+}
+
+
+// ═══════════════════════════════════════════════
+// EVENT WIRING
+// ═══════════════════════════════════════════════
+
+document.getElementById("projectToggle").onclick = e => {
+    e.stopPropagation();
+    document.getElementById('projectDropdown').classList.toggle('show');
+};
+document.addEventListener('click', closeDropdowns);
+
+document.getElementById("indexBtn").onclick = () => {
+    const proj = getActiveProject();
+    if (!proj || !Object.keys(proj.files).length) return alert("No files to index.");
+    let ctx = '';
+    Object.entries(proj.files).slice(0, 40).forEach(([n, c]) => {
+        ctx += `FILE: ${n}\n${c.slice(0, 25000)}\n---\n`;
+    });
+    proj.context = ctx;
+    saveDB();
+    appendMessageDOM('assistant', `✅ Indexed ${Object.keys(proj.files).length} files. Context is now available to Mimo.`);
 };
 
-run.onclick = exec;
-inp.addEventListener(‘keydown’, e => { if (e.key === ‘Enter’) exec(); });
-log(‘info’, ‘✅ MIMO_v2.5 DevConsole ready’);
+document.getElementById("exportZipBtn").onclick = async () => {
+    const proj = getActiveProject();
+    if (!proj) return;
+    const zip = new JSZip();
+    Object.entries(proj.files).forEach(([n, c]) => zip.file(n, c));
+    const blob = await zip.generateAsync({ type: "blob" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${proj.name}.zip`;
+    a.click();
+};
+
+document.getElementById("settingsBtn").onclick = () => {
+    const saved = localStorage.getItem("mimo_api_key");
+    if (saved) document.getElementById("apiKeyInput").value = saved;
+    document.getElementById("settingsModal").classList.add('show');
+};
+
+const txt = document.getElementById("promptInput");
+txt.addEventListener("input", () => {
+    txt.style.height = 'auto';
+    txt.style.height = Math.min(txt.scrollHeight, 100) + 'px';
+});
+txt.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendChat();
+    }
+});
+
+document.getElementById("modelSelect").onchange = e => {
+    document.getElementById('sb-model').textContent = e.target.value;
+};
+
+
+// ═══════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════
+
+function initApp() {
+    loadDB();
+    switchProject(db.activeId);
+    renderProjectDropdown();
+    renderSkills();
+    const savedKey = localStorage.getItem("mimo_api_key");
+    if (savedKey) document.getElementById("apiKeyInput").value = savedKey;
+    if (window.innerWidth < 1024) switchMainTab(1);
+    updateStatusBar();
+    setInterval(updateStatusBar, 5000);
+    console.log("MIMO_v2.5 ready.");
+}
+
+// Expose globals
+window.createNewProject = createNewProject;
+window.switchProject = switchProject;
+window.renameProject = renameProject;
+window.deleteProject = deleteProject;
+window.fetchAvailableModels = fetchAvailableModels;
+window.sendChat = sendChat;
+window.removeImage = removeImage;
+window.toggleFileDrawer = toggleFileDrawer;
+window.startVoiceInput = startVoiceInput;
+window.addSkill = addSkill;
+window.aiGenerateSkill = aiGenerateSkill;
+window.aiOptimizeSingleSkill = aiOptimizeSingleSkill;
+window.aiOptimizeSkills = aiOptimizeSkills;
+window.showAddSkillModal = showAddSkillModal;
+window.toggleSkill = toggleSkill;
+window.updateSkillContent = updateSkillContent;
+window.deleteSkill = deleteSkill;
+window.toggleSkillBody = toggleSkillBody;
+window.copyArtefact = copyArtefact;
+window.switchChatTab = switchChatTab;
+window.switchMainTab = switchMainTab;
+window.saveSettings = saveSettings;
+
+
+// ───────────────────────────────────────────────
+// DevConsole (insikt.js equivalent)
+// ───────────────────────────────────────────────
+
+(function () {
+    // Inject DevConsole FAB
+    const fab = document.createElement('button');
+    fab.id = 'dc-fab';
+    fab.title = 'DevConsole';
+    fab.style.cssText = `position:fixed;bottom:30px;right:16px;width:36px;height:36px;border-radius:8px;background:var(--bg3);border:1px solid var(--border2);color:var(--text1);font-size:14px;cursor:pointer;z-index:99999;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 16px rgba(0,0,0,0.4);font-family:var(--mono);transition:all 0.2s;`;
+    fab.innerHTML = '⌥';
+    fab.onmouseover = () => {
+        fab.style.borderColor = 'var(--accent)';
+        fab.style.color = 'var(--accent)';
+    };
+    fab.onmouseout = () => {
+        fab.style.borderColor = 'var(--border2)';
+        fab.style.color = 'var(--text1)';
+    };
+    document.body.appendChild(fab);
+
+    const panel = document.createElement('div');
+    panel.id = 'dc-panel';
+    panel.style.cssText = `position:fixed;bottom:0;left:0;right:0;height:280px;background:var(--bg1);border-top:1px solid var(--border);z-index:99998;display:none;flex-direction:column;font-family:var(--mono);`;
+    panel.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--bg2);border-bottom:1px solid var(--border);flex-shrink:0;">
+            <span style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:var(--accent);flex:1;">DEV_CONSOLE</span>
+            <span style="width:6px;height:6px;border-radius:50%;background:var(--green);"></span>
+            <button onclick="document.getElementById('dc-panel').style.display='none'" style="background:none;border:none;color:var(--text2);cursor:pointer;font-size:14px;">×</button>
+        </div>
+        <div id="dc-out" style="flex:1;overflow-y:auto;padding:8px 12px;font-size:11px;color:var(--text1);line-height:1.5;"></div>
+        <div style="display:flex;gap:8px;padding:6px 10px;background:var(--bg2);border-top:1px solid var(--border);flex-shrink:0;">
+            <input id="dc-in" placeholder="▶ execute javascript…" style="flex:1;background:var(--bg0);border:1px solid var(--border);border-radius:4px;color:var(--text0);font-family:var(--mono);font-size:11px;padding:5px 8px;outline:none;" autocomplete="off">
+            <button id="dc-run" style="background:var(--accent);color:#0d0d10;border:none;border-radius:4px;padding:5px 12px;font-family:var(--mono);font-size:11px;font-weight:700;cursor:pointer;">RUN</button>
+        </div>`;
+    document.body.appendChild(panel);
+
+    fab.onclick = () => {
+        panel.style.display = panel.style.display === 'none' ? 'flex' : 'none';
+    };
+
+    const out = document.getElementById('dc-out');
+    const inp = document.getElementById('dc-in');
+    const run = document.getElementById('dc-run');
+
+    const ts = () => new Date().toTimeString().slice(0, 8);
+    const log = (type, ...args) => {
+        const div = document.createElement('div');
+        const colors = {
+            log: 'var(--text0)',
+            warn: 'var(--orange)',
+            error: 'var(--red)',
+            info: 'var(--accent2)'
+        };
+        div.style.cssText = `color:${colors[type] || 'var(--text0)'};padding:2px 0;border-left:${type !== 'log' ? '2px solid ' + colors[type] + ';padding-left:6px' : ''};`;
+        div.innerHTML = `<span style="color:var(--text2);margin-right:8px;">${ts()}</span>${args.map(a => typeof a === 'object' ? '<pre style="display:inline;white-space:pre-wrap;">' + JSON.stringify(a, null, 2) + '</pre>' : String(a)).join(' ')}`;
+        out.appendChild(div);
+        out.scrollTop = out.scrollHeight;
+    };
+
+    ['log', 'warn', 'error', 'info'].forEach(lvl => {
+        const orig = console[lvl].bind(console);
+        console[lvl] = (...args) => {
+            orig(...args);
+            log(lvl, ...args);
+        };
+    });
+
+    const exec = () => {
+        const code = inp.value.trim();
+        if (!code) return;
+        log('log', '▶ ' + code);
+        try {
+            const r = (0, eval)(code);
+            if (r !== undefined) log('log', r);
+        } catch (e) {
+            log('error', e.toString());
+        }
+        inp.value = '';
+    };
+
+    run.onclick = exec;
+    inp.addEventListener('keydown', e => {
+        if (e.key === 'Enter') exec();
+    });
+    log('info', '✅ MIMO_v2.5 DevConsole ready');
 })();
 </script>
 
