@@ -1360,85 +1360,111 @@ try {
 
 async function aiOptimizeSkills() {
 const active = db.skills.filter(s => s.active);
-if (active.length === 0) return alert(“No active skills to optimize.”);
-const apiKey = localStorage.getItem(“mimo_api_key”);
-if (!apiKey) return alert(“Set API key in Settings first.”);
+if (active.length === 0) return alert("No active skills to optimize.");
+const apiKey = localStorage.getItem("mimo_api_key");
+if (!apiKey) return alert("Set API key in Settings first.");
 alert(`Optimizing ${active.length} skills... This will run individually. Use the per-skill AI Optimize button.`);
 }
 
 function buildSkillsSystemPrompt() {
 const active = db.skills.filter(s => s.active);
-if (active.length === 0) return ‘’;
-return ‘\n\n## ACTIVE SKILLS\n’ + active.map(s => `### ${s.name}\n${s.content}`).join(’\n\n’);
+if (active.length === 0) return '';
+return '\n\n## ACTIVE SKILLS\n' + active.map(s => `### ${s.name}\n${s.content}`).join('\n\n');
 }
 
 // ═══════════════════════════════════════════════
 // MODELS
 // ═══════════════════════════════════════════════
+
 async function fetchAvailableModels(ev) {
-const apiKey = document.getElementById(“apiKeyInput”).value.trim();
-if (!apiKey) return alert(“Enter API Key first.”);
-const btn = ev.currentTarget || ev.target.closest(‘button’);
-const orig = btn.innerHTML;
-btn.innerHTML = ‘<i class="fa-solid fa-spinner fa-spin"></i>’;
-btn.disabled = true;
-try {
-const res = await fetch(“https://token-plan-ams.xiaomimimo.com/v1/models”, {
-headers: { “Authorization”: `Bearer ${apiKey}` }
-});
-if (!res.ok) throw new Error(`Status ${res.status}`);
-const data = await res.json();
-const models = data.data || [];
-if (!models.length) throw new Error(“No models found.”);
-const select = document.getElementById(“modelSelect”);
-select.innerHTML = ‘’;
-models.sort((a,b) => a.id < b.id ? -1 : 1).forEach(m => {
-const opt = document.createElement(“option”);
-opt.value = m.id; opt.textContent = m.id;
-select.appendChild(opt);
-});
-localStorage.setItem(“mimo_api_key”, apiKey);
-localStorage.setItem(“mimo_models”, JSON.stringify(models.map(m => m.id)));
-alert(`Loaded ${models.length} models`);
-document.getElementById(“settingsModal”).classList.remove(‘show’);
-} catch(e) { alert(“Failed: “ + e.message); }
-finally { btn.innerHTML = orig; btn.disabled = false; }
+    const apiKey = document.getElementById("apiKeyInput").value.trim();
+    if (!apiKey) return alert("Enter API Key first.");
+
+    const btn = ev.currentTarget || ev.target.closest('button');
+    const orig = btn.innerHTML;
+    btn.innerHTML = 'o<i class="fa-solid fa-spinner fa-spin"></i>';
+    btn.disabled = true;
+
+    try {
+        const res = await fetch("https://token-plan-ams.xiaomimimo.com/v1/models", {
+            headers: { "Authorization": `Bearer ${apiKey}` }
+        });
+
+        if (!res.ok) throw new Error(`Status ${res.status}`);
+
+        const data = await res.json();
+        const models = data.data || [];
+
+        if (!models.length) throw new Error("No models found.");
+
+        const select = document.getElementById("modelSelect");
+        select.innerHTML = '';
+
+        models.sort((a, b) => a.id < b.id ? -1 : 1).forEach(m => {
+            const opt = document.createElement("option");
+            opt.value = m.id;
+            opt.textContent = m.id;
+            select.appendChild(opt);
+        });
+
+        localStorage.setItem("mimo_api_key", apiKey);
+        localStorage.setItem("mimo_models", JSON.stringify(models.map(m => m.id)));
+
+        alert(`Loaded ${models.length} models`);
+        document.getElementById("settingsModal").classList.remove('show');
+
+    } catch (e) {
+        alert("Failed: " + e.message);
+    } finally {
+        btn.innerHTML = orig;
+        btn.disabled = false;
+    }
 }
 
 function loadSavedModels() {
-const saved = localStorage.getItem(“mimo_models”);
-if (!saved) return;
-try {
-const models = JSON.parse(saved);
-const select = document.getElementById(“modelSelect”);
-select.innerHTML = ‘’;
-models.forEach(id => {
-const opt = document.createElement(“option”);
-opt.value = id; opt.textContent = id;
-select.appendChild(opt);
-});
-} catch(e) {}
+    const saved = localStorage.getItem("mimo_models");
+    if (!saved) return;
+
+    try {
+        const models = JSON.parse(saved);
+        const select = document.getElementById("modelSelect");
+        select.innerHTML = '';
+
+        models.forEach(id => {
+            const opt = document.createElement("option");
+            opt.value = id;
+            opt.textContent = id;
+            select.appendChild(opt);
+        });
+    } catch (e) {}
 }
+
 
 // ═══════════════════════════════════════════════
 // CHAT
 // ═══════════════════════════════════════════════
+
 function renderChatHistory() {
-const c = document.getElementById(“chatMessages”);
-c.innerHTML = ‘’;
-const proj = getActiveProject();
-if (!proj) return;
-proj.messages.forEach(msg => {
-if (msg.role === ‘user’ || msg.role === ‘assistant’)
-appendMessageDOM(msg.role, msg.content, msg.metadata, false);
-});
-setTimeout(() => c.scrollTop = c.scrollHeight, 50);
+    const c = document.getElementById("chatMessages");
+    c.innerHTML = '';
+
+    const proj = getActiveProject();
+    if (!proj) return;
+
+    proj.messages.forEach(msg => {
+        if (msg.role === 'user' || msg.role === 'assistant') {
+            appendMessageDOM(msg.role, msg.content, msg.metadata, false);
+        }
+    });
+
+    setTimeout(() => c.scrollTop = c.scrollHeight, 50);
 }
 
 function appendMessageDOM(role, content, metadata = null, scroll = true) {
-const c = document.getElementById(“chatMessages”);
-const div = document.createElement(“div”);
-div.className = `${role === 'user' ? 'msg-user' : 'msg-ai'} fade-in`;
+    const c = document.getElementById("chatMessages");
+    const div = document.createElement("div");
+    div.className = `${role === 'user' ? 'msg-user' : 'msg-ai'} fade-in`;
+
 
 
 if (role === 'user' && content?.image) {
