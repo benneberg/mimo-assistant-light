@@ -2,7 +2,8 @@
 
 A powerful, browser-based AI coding assistant with integrated file management, project organization, and real-time code generation capabilities. Built with a modern glassmorphism UI design.
 
-## 🚀 Features
+## Try it: https://benneberg.github.io/mimo-assistant-light/
+## Features
 
 ### Core Functionality
 - **AI-Powered Chat**: Interact with multiple MiMo model variants (Pro, Omni, Flash, TTS-enabled)
